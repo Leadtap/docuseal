@@ -159,7 +159,7 @@
                     <li>
                       <button
                         class="w-full px-2 py-1 rounded-md hover:bg-neutral-100 flex items-center space-x-2 text-sm text-red-600"
-                        @click.stop="removeDocument(docIndex); closeDropdown()"
+                        @click.stop="closeDropdown(); askConfirm(`${t('remove')} ${layout[docIndex]?.name || 'this document'}?`).then((ok) => ok && removeDocument(docIndex))"
                       >
                         <IconTrashX class="w-4 h-4" />
                         <span>{{ t('remove') }}</span>
@@ -195,7 +195,7 @@
                     :extra-action="pageExtraAction(page)"
                     with-actions
                     @rotate="selectedPageId = page.id; rotatePageItem(page)"
-                    @remove="selectedPageId = page.id; removePageItem(docIndex, pageIndex)"
+                    @remove="askConfirm(`${t('remove')} this page?`).then((ok) => { if (ok) { selectedPageId = page.id; removePageItem(docIndex, pageIndex) } })"
                     @redact="openRedactViewForPage(page)"
                     @crop="openCropViewForPage(page)"
                   />
@@ -402,7 +402,7 @@ export default {
     IconEraser,
     IconCrop
   },
-  inject: ['t', 'baseFetch'],
+  inject: ['askConfirm', 't', 'baseFetch'],
   props: {
     template: {
       type: Object,

@@ -182,7 +182,7 @@ export default {
     IconTrashX,
     FieldType
   },
-  inject: ['backgroundColor', 't'],
+  inject: ['askConfirm', 'backgroundColor', 't'],
   props: {
     field: {
       type: Object,
@@ -249,9 +249,11 @@ export default {
       this.$el.getRootNode().activeElement.blur()
     },
     onRemoveClick () {
-      if (this.isNew || window.confirm(this.t('are_you_sure_'))) {
-        this.$emit('remove', this.field)
-      }
+      if (this.isNew) return this.$emit('remove', this.field)
+
+      this.askConfirm(`${this.t('remove')} ${this.field.name || 'this field'}?`).then((ok) => {
+        if (ok) this.$emit('remove', this.field)
+      })
     },
     onNameBlur (e) {
       const text = this.$refs.name.$refs.contenteditable.innerText.trim()

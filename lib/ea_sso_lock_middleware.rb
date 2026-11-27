@@ -10,6 +10,7 @@
 #   - use that template: /templates/<tid> and everything under it (edit, save,
 #     documents, fields, preview, send) — except deleting, cloning or re-foldering it
 #   - fetch what the editor loads: signed file/preview links, direct uploads, assets
+#   - open public signing links (/s/<slug>…), which anyone with the link may open anyway
 #   - sign out
 #
 # Anything else — other templates, the dashboard, settings, the JSON API — is
@@ -28,6 +29,17 @@ class EaSsoLockMiddleware
     %r{\A/disk/},                            # active storage disk service (signed)
     %r{\A/rails/active_storage/},
     %r{\A/direct_uploads\z}
+  ].freeze
+
+  # The public signing page. Anyone with the signing link can already open it
+  # (each URL carries the signer's secret slug), so letting a locked session
+  # through grants nothing extra. Without this, whoever edited a document in
+  # EA Sign could not open a signing link in the same browser for 8 hours.
+  SIGNING = [
+    %r{\A/s/[^/]+(/|\z)},                    # signing form, its values, download, decline, completed…
+    %r{\A/p/[^/]+\z},                        # draw signature on a phone
+    %r{\A/success\z},                        # after submitting
+    %r{\A/api/(attachments|submitter_form_views|submitter_email_clicks)\z} # calls the signing form makes
   ].freeze
 
   # Under /templates/<tid>/…: things that leave the template or destroy it.
@@ -51,7 +63,18 @@ class EaSsoLockMiddleware
       return refuse('Your EA Sign editor session has ended. Open the document again from EA Sign.')
     end
 
-    return @app.call(env) if self.class.allowed?(request.request_method, request.path_info, lock['tid'].to_i)
+    tid = lock['tid'].to_i
+
+    # DocuSeal sends the editor to the template page after Save, Send, "Save and
+    # preview" → back, and the read-only Back button. That page is DocuSeal's own
+    # UI (submissions, Archive/Clone, Settings) and would stay stuck in EA Sign's
+    # frame, so a locked session goes back to the editor instead. Only HTML page
+    # loads are redirected — the editor's own saves (PUT) and JSON fetches are not.
+    if request.get? && request.path_info == "/templates/#{tid}" && html_request?(env)
+      return [302, { 'location' => "/templates/#{tid}/edit", 'cache-control' => 'no-store' }, []]
+    end
+
+    return @app.call(env) if self.class.allowed?(request.request_method, request.path_info, tid)
 
     refuse('Only the document opened from EA Sign is available here.')
   end
@@ -62,6 +85,7 @@ class EaSsoLockMiddleware
     return true if path == '/ea_sso' && method == 'GET'
     return true if path == '/sign_out'
     return true if SHARED.any? { |re| re.match?(path) }
+    return true if SIGNING.any? { |re| re.match?(path) }
 
     prefix = "/templates/#{tid}"
     return false unless path == prefix || path.start_with?("#{prefix}/")
@@ -73,6 +97,11 @@ class EaSsoLockMiddleware
   end
 
   private
+
+  def html_request?(env)
+    accept = env['HTTP_ACCEPT'].to_s
+    accept.include?('text/html') || accept.exclude?('json')
+  end
 
   def refuse(message)
     body = <<~HTML

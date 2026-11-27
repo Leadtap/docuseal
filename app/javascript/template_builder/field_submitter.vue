@@ -237,7 +237,7 @@ export default {
     IconTrashX,
     IconChevronUp
   },
-  inject: ['t', 'save'],
+  inject: ['askConfirm', 't', 'save'],
   props: {
     submitters: {
       type: Array,
@@ -350,9 +350,9 @@ export default {
       this.$emit('update:model-value', submitter.uuid)
     },
     remove (submitter) {
-      if (window.confirm(this.t('are_you_sure_'))) {
-        this.$emit('remove', submitter)
-      }
+      this.askConfirm(`${this.t('remove')} ${submitter.name}?`).then((ok) => {
+        if (ok) this.$emit('remove', submitter)
+      })
     },
     move (submitter, direction) {
       const currentIndex = this.submitters.indexOf(submitter)

@@ -69,8 +69,31 @@ describe 'EA Sign editor auto-login' do
     before { open_editor }
 
     it 'may use its own template' do
+      get "/templates/#{template.id}/edit"
+      expect(response).to have_http_status(:ok)
+    end
+
+    # The template page (submissions, Archive/Clone, Settings navbar) is DocuSeal's
+    # own UI; EA Sign customers should only ever see the editor in its frame.
+    it 'is sent back to the editor instead of the template page' do
       get "/templates/#{template.id}"
+      expect(response).to redirect_to("/templates/#{template.id}/edit")
+    end
+
+    it 'still saves its template (PUT to the template page path)' do
+      put "/templates/#{template.id}", params: { template: { name: 'Renamed' } }, as: :json
       expect(response).not_to have_http_status(:forbidden)
+      expect(response).not_to have_http_status(:redirect)
+      expect(template.reload.name).to eq('Renamed')
+    end
+
+    it 'can still open a signing link after landing on the template page' do
+      get "/templates/#{template.id}"
+      submission = create(:submission, template:, created_by_user: user)
+      submitter = create(:submitter, submission:, uuid: template.submitters.first['uuid'])
+
+      get "/s/#{submitter.slug}"
+      expect(response).to have_http_status(:ok)
     end
 
     it 'may not open another template' do
@@ -153,6 +176,8 @@ describe 'EA Sign editor auto-login' do
     sign_in(user)
     get "/templates/#{other_template.id}/edit"
     expect(response).to have_http_status(:ok)
+    get "/templates/#{other_template.id}"
+    expect(response).to have_http_status(:ok)
   end
 
   describe EaSsoLockMiddleware do
@@ -174,6 +199,39 @@ describe 'EA Sign editor auto-login' do
       expect(allowed.call('GET', '/templates')).to be(false)
       expect(allowed.call('GET', '/settings/api')).to be(false)
       expect(allowed.call('GET', '/api/templates/7')).to be(false)
+    end
+
+    it 'lets public signing links through, and only those' do
+      allowed = ->(method, path) { described_class.allowed?(method, path, 7) }
+
+      expect(allowed.call('GET', '/s/H4cPu9etaDSUP3')).to be(true)
+      expect(allowed.call('PUT', '/s/H4cPu9etaDSUP3')).to be(true)
+      expect(allowed.call('GET', '/s/H4cPu9etaDSUP3/values')).to be(true)
+      expect(allowed.call('GET', '/s/H4cPu9etaDSUP3/completed')).to be(true)
+      expect(allowed.call('POST', '/s/H4cPu9etaDSUP3/decline')).to be(true)
+      expect(allowed.call('GET', '/p/H4cPu9etaDSUP3')).to be(true)
+      expect(allowed.call('GET', '/success')).to be(true)
+      expect(allowed.call('POST', '/api/attachments')).to be(true)
+      expect(allowed.call('POST', '/api/submitter_form_views')).to be(true)
+
+      expect(allowed.call('GET', '/s')).to be(false)
+      expect(allowed.call('GET', '/submissions')).to be(false)
+      expect(allowed.call('GET', '/api/submissions')).to be(false)
+      expect(allowed.call('GET', '/api/attachments/1')).to be(false)
+      expect(allowed.call('GET', '/settings/users')).to be(false)
+    end
+  end
+
+  describe 'a locked session opening a signing link' do
+    before { open_editor }
+
+    it 'is not refused by the lock' do
+      submission = create(:submission, template: other_template, created_by_user: user)
+      submitter = create(:submitter, submission:, uuid: other_template.submitters.first['uuid'])
+
+      get "/s/#{submitter.slug}"
+      expect(response.body).not_to include('Only the document opened from EA Sign is available here.')
+      expect(response).not_to have_http_status(:forbidden)
     end
   end
 end

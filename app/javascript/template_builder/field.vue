@@ -345,7 +345,7 @@ export default {
     IconMathFunction,
     FieldType
   },
-  inject: ['template', 'backgroundColor', 'selectedAreasRef', 't', 'locale', 'getFieldTypeIndex', 'dateFormats'],
+  inject: ['askConfirm', 'template', 'backgroundColor', 'selectedAreasRef', 't', 'locale', 'getFieldTypeIndex', 'dateFormats'],
   props: {
     field: {
       type: Object,
@@ -434,9 +434,13 @@ export default {
   },
   methods: {
     removeArea (area) {
-      this.field.areas.splice(this.field.areas.indexOf(area), 1)
+      this.askConfirm(`${this.t('remove')} ${this.field.name || 'this field'}?`).then((ok) => {
+        if (!ok) return
 
-      this.$emit('save')
+        this.field.areas.splice(this.field.areas.indexOf(area), 1)
+
+        this.$emit('save')
+      })
     },
     buildDefaultName (field) {
       if (field.type === 'payment' && field.preferences?.price && !field.preferences?.formula) {

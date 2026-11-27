@@ -182,7 +182,7 @@
             class="flex"
           >
             <button
-              class="base-button !rounded-r-none !pr-2"
+              class="base-button"
               :class="{ disabled: isSaving }"
               v-bind="isSaving ? { disabled: true } : {}"
               @click.prevent="onSaveClick"
@@ -200,7 +200,9 @@
                 {{ t('save') }}
               </span>
             </button>
+            <!-- LeadTap: Save only, no Save-and-preview / Preferences / Revisions menu. -->
             <div
+              v-if="false"
               class="dropdown dropdown-end"
               :class="{ 'dropdown-open': isDownloading }"
             >
@@ -446,13 +448,13 @@
                 :with-fields-detection="withFieldsDetection"
                 @draw="[onDraw($event), withSelectedFieldType ? '' : drawFieldType = '', drawCustomField = null, showDrawField = false]"
                 @drop-field="onDropfield"
-                @remove-area="removeArea"
+                @remove-area="confirmRemoveArea"
                 @paste-field="pasteField"
                 @copy-field="copyField"
                 @add-custom-field="addCustomField"
                 @set-draw="[drawField = $event.field, drawOption = $event.option]"
                 @copy-selected-areas="copySelectedAreas"
-                @delete-selected-areas="deleteSelectedAreas"
+                @delete-selected-areas="confirmDeleteSelectedAreas"
                 @autodetect-fields="detectFieldsForPage"
               />
               <DocumentControls
@@ -697,6 +699,40 @@
         @saved="onDocumentsModified"
         @close="editModalDocumentUuid = null"
       />
+      <!-- LeadTap: one in-page confirm for every delete (askConfirm). window.confirm is blocked when DocuSeal is embedded in EA Sign. -->
+      <div
+        v-if="confirmState"
+        class="modal modal-open items-start !animate-none overflow-y-auto"
+        style="z-index: 1000;"
+      >
+        <div
+          class="absolute top-0 bottom-0 right-0 left-0"
+          @click.prevent="answerConfirm(false)"
+        />
+        <div class="modal-box pt-4 pb-6 px-6 mt-20 w-full max-w-md">
+          <div class="font-medium text-lg mb-2">
+            {{ confirmState.title }}
+          </div>
+          <p class="text-sm text-base-content/70 mb-6">
+            {{ t('are_you_sure_') }}
+          </p>
+          <div class="flex justify-end space-x-2">
+            <button
+              class="btn btn-sm btn-ghost"
+              @click.prevent="answerConfirm(false)"
+            >
+              {{ t('cancel') }}
+            </button>
+            <button
+              class="btn btn-sm text-white"
+              style="background-color: #dc2626; border-color: #dc2626; color: #fff;"
+              @click.prevent="answerConfirm(true)"
+            >
+              {{ t('remove') }}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -765,6 +801,7 @@ export default {
   },
   provide () {
     return {
+      askConfirm: this.askConfirm,
       template: this.template,
       save: this.save,
       t: this.t,
@@ -1097,6 +1134,7 @@ export default {
   },
   data () {
     return {
+      confirmState: null,
       documentRefs: [],
       isBreakpointLg: false,
       isDownloading: false,
@@ -2129,9 +2167,9 @@ export default {
 
       if (this.editable && ['Backspace', 'Delete'].includes(e.key) && document.activeElement === document.body) {
         if (this.selectedAreasRef.value.length > 1) {
-          this.deleteSelectedAreas()
+          this.confirmDeleteSelectedAreas()
         } else if (this.selectedAreasRef.value.length) {
-          this.removeArea(this.lastSelectedArea)
+          this.confirmRemoveArea(this.lastSelectedArea)
         }
       }
     },
@@ -3060,14 +3098,48 @@ export default {
         return acc
       }, [])
     },
+    // LeadTap: resolves true when the user clicks Remove in the in-page confirm.
+    askConfirm (title) {
+      if (this.confirmState) this.confirmState.resolve(false)
+
+      return new Promise((resolve) => {
+        this.confirmState = { title, resolve }
+      })
+    },
+    answerConfirm (ok) {
+      const state = this.confirmState
+
+      this.confirmState = null
+
+      state?.resolve(ok)
+    },
+    fieldTitle (field) {
+      return field?.name || 'this field'
+    },
     onDocumentRemove (item) {
-      if (window.confirm(this.t('are_you_sure_'))) {
+      this.askConfirm(`${this.t('remove')} ${item.name}?`).then((ok) => {
+        if (!ok) return
+
         this.template.schema.splice(this.template.schema.indexOf(item), 1)
 
         this.removeAreasByAttachmentUuid(item.attachment_uuid)
 
         this.save()
-      }
+      })
+    },
+    confirmRemoveArea (area) {
+      const field = this.template.fields.find((f) => f.areas?.includes(area))
+
+      this.askConfirm(`${this.t('remove')} ${this.fieldTitle(field)}?`).then((ok) => {
+        if (ok) this.removeArea(area)
+      })
+    },
+    confirmDeleteSelectedAreas () {
+      const count = this.selectedAreasRef.value.length
+
+      this.askConfirm(`${this.t('remove')} ${count} fields?`).then((ok) => {
+        if (ok) this.deleteSelectedAreas()
+      })
     },
     onDocumentReplace (data) {
       const { replaceSchemaItem, schema, documents } = data
@@ -3237,7 +3309,16 @@ export default {
             this.captureRevision()
           }
 
-          window.Turbo.visit(`/templates/${this.template.id}`)
+          // LeadTap: inside EA Sign's frame, tell EA Sign the fields are saved so it
+          // can return to My documents. Only the template id is sent; EA Sign checks
+          // that the message comes from DocuSeal's origin.
+          // It stays in the editor there: DocuSeal's template page would otherwise be
+          // left showing in EA Sign's frame (e.g. a CRM hand-off, which stays open).
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ source: 'docuseal', type: 'template-saved', templateId: this.template.id }, '*')
+          } else {
+            window.Turbo.visit(`/templates/${this.template.id}`)
+          }
         }).finally(() => {
           this.isSaving = false
         })

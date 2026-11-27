@@ -81,7 +81,8 @@
                     <span>{{ t('edit') }}</span>
                   </button>
                 </li>
-                <li>
+                <!-- LeadTap: document conditions hidden in EA Sign. -->
+                <li v-if="false">
                   <button
                     class="w-full px-2 py-1 rounded-md hover:bg-neutral-100 flex items-center justify-between text-sm"
                     @click.stop="isShowConditionsModal = true; closeDropdown()"
