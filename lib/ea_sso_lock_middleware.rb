@@ -10,7 +10,6 @@
 #   - use that template: /templates/<tid> and everything under it (edit, save,
 #     documents, fields, preview, send) — except deleting, cloning or re-foldering it
 #   - fetch what the editor loads: signed file/preview links, direct uploads, assets
-#   - open public signing links (/s/<slug>…), which anyone with the link may open anyway
 #   - sign out
 #
 # Anything else — other templates, the dashboard, settings, the JSON API — is
@@ -31,15 +30,18 @@ class EaSsoLockMiddleware
     %r{\A/direct_uploads\z}
   ].freeze
 
-  # The public signing page. Anyone with the signing link can already open it
-  # (each URL carries the signer's secret slug), so letting a locked session
-  # through grants nothing extra. Without this, whoever edited a document in
-  # EA Sign could not open a signing link in the same browser for 8 hours.
+  # Public signing pages. They are open to anyone holding the link's slug, so a
+  # locked session gains nothing here — but a sender testing their own invite in
+  # the same browser as the editor must still be able to sign.
   SIGNING = [
-    %r{\A/s/[^/]+(/|\z)},                    # signing form, its values, download, decline, completed…
-    %r{\A/p/[^/]+\z},                        # draw signature on a phone
-    %r{\A/success\z},                        # after submitting
-    %r{\A/api/(attachments|submitter_form_views|submitter_email_clicks)\z} # calls the signing form makes
+    %r{\A/[sdpe]/[^/]+},                     # submit_form, start_form, draw signature, submissions preview
+    %r{\A/success\z},
+    %r{\A/resubmit_form\z},
+    %r{\A/submit_form_email_2fa\z},
+    %r{\A/start_form_email_2fa_send\z},
+    %r{\A/send_submission_email\z},
+    %r{\A/api/(attachments|identity_verification|kba|send_phone_verification_code|stripe_payments|
+              submitter_email_clicks|submitter_form_views|submitter_sms_clicks)(/|\z)}x
   ].freeze
 
   # Under /templates/<tid>/…: things that leave the template or destroy it.
@@ -59,6 +61,8 @@ class EaSsoLockMiddleware
     if lock['exp'].to_i < Time.now.to_i
       session.clear
       return @app.call(env) if request.path_info == '/ea_sso'
+      # The lock is gone now; a signing link opens as for anyone else.
+      return @app.call(env) if SIGNING.any? { |re| re.match?(request.path_info) }
 
       return refuse('Your EA Sign editor session has ended. Open the document again from EA Sign.')
     end
